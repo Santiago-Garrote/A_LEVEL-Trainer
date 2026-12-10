@@ -1,0 +1,50 @@
+{
+ "format": 1,
+ "exported": "2026-12-10T20:46:33Z",
+ "drafts": {
+  "9709_s25_12_q01": {
+   "text": "g(x) is f(x) moved down and stretched.\nFirst translate the graph by the vector (0, -14).\nThen stretch parallel to the y-axis with scale factor 2.\nCheck: f(0) = 6 -> g(0) = -2, f(3) = 3 -> g(3) = -8.",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q02": {
+   "text": "y = -2x - 4, so x = -(y + 4)/2\n2xy = -(y + 4)y = -y^2 - 4y\n-y^2 - 4y + 5y^2 = 24\n4y^2 - 4y - 24 = 0\ny^2 - y - 6 = 0\n(y - 3)(y + 2) = 0, so y = 3 or y = -2\ny = 3: x = -7/2;  y = -2: x = -1\nPoints (-3.5, 3) and (-1, -2)",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q03": {
+   "text": "General term: 5Cr (px^2)^(5-r) (4x/p)^r\nPower of x: 2(5 - r) + r = 10 - r = 7, so r = 3\nTerm: 10 × p^2 x^4 × 64x^3/p^3 = (640/p) x^7\n640/p = 1280\np = 1280/640 = 2",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q04": {
+   "text": "(a) dy/dx = (3/2)a x^(1/2) - 12\nAt x = 9: dy/dx = (3/2)(3)a - 12 = 4.5a - 12\ndy/dt = dy/dx × dx/dt = 5(4.5a - 12) = 22.5a - 60 units per second\n(b) At a minimum dy/dx = 0: (3/2)a(1/4)^(1/2) - 12 = 0\n(3/4)a = 12, a = 16",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q05": {
+   "text": "(a) Greatest y = 7, least y = -1\n(b) Cosine curve, two full cycles: starts at (0, 7), down to (π/2, -1), up to (π, 7), down to (3π/2, -1), up to (2π, 7).\n(c) Line y = 2x - 1 goes from (0, -1) and reaches y = 7 at x = 4.\nIt crosses the curve 3 times before it goes above 7, so 3 solutions.",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q06": {
+   "text": "At P: 6 - 3x = 3, x = 1\nArea under curve from 0 to 1:\n∫ 9(5x + 4)^(-1/2) dx = 9 × (2/5)(5x + 4)^(1/2) = (18/5)(5x + 4)^(1/2)\n= (18/5)(3) - (18/5)(2) = 18/5 = 3.6\nArea of shaded region = 3.6",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q07": {
+   "text": "(a) LHS = (sinθ/cosθ + 7) / (sin^2θ/cos^2θ - 3)\nMultiply top and bottom by cos^2θ:\n= (sinθcosθ + 7cos^2θ) / (sin^2θ - 3cos^2θ)\n= (sinθcosθ + 7cos^2θ) / (1 - cos^2θ - 3cos^2θ)\n= (sinθcosθ + 7cos^2θ) / (1 - 4cos^2θ) = RHS\n(b) (tanθ + 7)/(tan^2θ - 3) = 5/tanθ\ntan^2θ + 7tanθ = 5tan^2θ - 15\n4tan^2θ - 7tanθ - 15 = 0\n(4tanθ + 5)(tanθ - 3) = 0\ntanθ = 3 -> θ = 71.6°\ntanθ = -5/4 -> θ = -51.3°, not in range\nθ = 71.6°",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q08": {
+   "text": "(a) (x - 7)^2 + (y + 4)^2 = 49 + 16 - 36 = 29, so C = (7, -4), r = √29\ny = -2: (x - 7)^2 + 4 = 29, (x - 7)^2 = 25, x = 2 or 12\nA = (2, -2), B = (12, -2), C = (7, -4)\n(b) Half of AB = 5, distance from C to AB = 2\ntan(ACB/2) = 5/2, ACB/2 = 1.1903\nACB = 2.38 rad\n(c) Minor segment = (1/2)(29)(2.3805 - sin 2.3805) = 14.5(2.3805 - 0.6897) = 24.52\nCircle area = 29π = 91.11\nLarger segment = 91.11 - 24.52 = 66.6",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q09": {
+   "text": "(a) dy/dx = ∫ -24x^(-3) dx = 12x^(-2) + c\nAt x = -2, dy/dx = 0: 12/4 + c = 0, c = -3\ndy/dx = 12/x^2 - 3\n(b) 12/x^2 = 3, x^2 = 4, other point x = 2\nd2y/dx2 at x = 2 = -24/8 = -3 < 0, so it is a maximum\n(c) y = -12/x - 3x + d\nAt (-2, 19): 6 + 6 + d = 19, d = 7\ny = -12/x - 3x + 7\n(d) 12/x^2 - 3 = -9/4, 12/x^2 = 3/4, x^2 = 16, x = 4\ny = -3 - 12 + 7 = -8\nGradient of normal = 4/9\ny + 8 = (4/9)(x - 4)\n9y + 72 = 4x - 16\n4x - 9y - 88 = 0",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q10": {
+   "text": "(a)(i) k^2 - 4k = 8k - k^2\n2k^2 = 12k, k = 6\n(ii) Terms 24, 36, 48, so a = 24, d = 12\nS20 = (20/2)(2×24 + 19×12) = 10(48 + 228) = 2760\n(b) ar^3 = 36, ar^5 = 6\nr^2 = 6/36 = 1/6, so r = 1/6\na = 36/r^3 = 36 × 216 = 7776\nS∞ = a/(1 - r) = 7776/(5/6) = 9331.2",
+   "ts": 1796935593944
+  },
+  "9709_s25_12_q11": {
+   "text": "(a) x^2 + 4x + 2 = (x + 2)^2 - 2, a = 2, b = -2\n(b)(i) y = (x + 2)^2 - 2\n(x + 2)^2 = y + 2\nx + 2 = √(y + 2)\nf^-1(x) = -2 + √(x + 2)\n(ii) gf(x) = -(x^2 + 4x + 2) - 4 = -(x + 2)^2 + 2 - 4 = -(x + 2)^2 - 2\ny = -(x + 2)^2 - 2\n(x + 2)^2 = -y - 2\nx = -2 - √(-y - 2)   (x ≤ -2 so take the negative root)\n(gf)^-1(x) = -2 - √(-x - 2)",
+   "ts": 1796935593944
+  }
+ }
+}

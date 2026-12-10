@@ -358,6 +358,8 @@ async function practice(code) {
   const comps = Object.keys(pack.components).filter((c) => qs.some((q) => String(q.component) === c));
   const years = [...new Set(qs.map((q) => q.year))].sort();
   const papers = [...new Set(qs.map((q) => q.paper))].sort().reverse();
+  const ids = new Set(qs.map((q) => q.id));
+  const waiting = Map.groupBy(Object.keys(await drafts()).filter((id) => ids.has(id)), paperOf);
 
   const sel = { comps: new Set(comps), topics: new Set(), pool: "all", count: 10, order: "random" };
   const counter = h("span.muted");
@@ -414,7 +416,12 @@ async function practice(code) {
           const q = qs.find((x) => x.paper === p);
           return h("option", { value: p }, paperLabel(q));
         })),
-        h("button.btn", { onclick: () => startSession(code, { paper: paperPick.value }) }, "Start paper"))),
+        h("button.btn", { onclick: () => startSession(code, { paper: paperPick.value }) }, "Start paper")),
+      waiting.size > 0 && h("h3", "Waiting to be marked"),
+      waiting.size > 0 && h("table.stats", h("tbody", [...waiting].sort().reverse().map(([paper, list]) => h("tr",
+        h("td", paperLabel(qs.find((x) => x.paper === paper))),
+        h("td.num.muted", `${list.length} answer${list.length > 1 ? "s" : ""}`),
+        h("td.num", h("button.btn.small", { onclick: () => startSession(code, { paper }) }, "Mark"))))))),
   );
 
   drawTopics();
@@ -557,6 +564,17 @@ function mcq(q, area, onDone) {
   }
 }
 
+// Unmarked answers ("drafts") are progress too: kv "drafts" = {qid: {text, photos, ts}}, kept as you write
+// and removed once the question is marked. Exported and imported with the rest of the progress (text only).
+const drafts = () => db.setting("drafts", {});
+async function saveDraft(qid, draft) {
+  const all = await drafts();
+  if (draft) all[qid] = { ...draft, ts: Date.now() };
+  else delete all[qid];
+  await db.setSetting("drafts", all);
+}
+const paperOf = (qid) => qid.replace(/_q\d+$/, "");
+
 /** Photo prompts by the pack's hint (see photo_hint in papers.py). */
 const PHOTO = {
   working: { button: "Add photo of your working", tip: "Work it out on paper and add a photo, or type your answer." },
@@ -569,9 +587,13 @@ async function structured(q, area, onDone) {
   // packs built before photo hints have no "photo" key: offer photos everywhere, as before
   const kind = "photo" in q ? q.photo : "working";
   const prompt = kind && PHOTO[kind];
-  const photos = [];
-  const thumbs = h("div.thumbs");
-  const text = h("textarea", { rows: kind === "essay" ? 10 : 5, placeholder: "Type your answer (optional): label parts like (a)(i)…" });
+  const draft = (await drafts())[q.id];
+  const photos = [...(draft?.photos ?? [])];
+  const thumbs = h("div.thumbs", photos.map((p) => h("img", { src: URL.createObjectURL(p), alt: "your working" })));
+  const text = h("textarea", { rows: kind === "essay" ? 10 : 5, placeholder: "Type your answer (optional): label parts like (a)(i)…", value: draft?.text ?? "" });
+  const keep = () => saveDraft(q.id, text.value.trim() || photos.length ? { text: text.value, photos } : null);
+  let keepTimer;
+  text.addEventListener("input", () => { clearTimeout(keepTimer); keepTimer = setTimeout(keep, 400); });
   const addPhoto = prompt && h("button.btn", { onclick: () => photoInput.click() }, prompt.button);
   const photoInput = h("input", {
     type: "file", accept: "image/*", capture: "environment", multiple: true, hidden: true,
@@ -582,13 +604,17 @@ async function structured(q, area, onDone) {
         thumbs.append(h("img", { src: URL.createObjectURL(small), alt: "your working" }));
       }
       if (photos.length) addPhoto.textContent = "Add another photo";
+      await keep();
     },
   });
+  if (photos.length && addPhoto) addPhoto.textContent = "Add another photo";
+  if (draft) area.append(h("p.muted.small", "Your unmarked answer from before is filled in."));
   if (prompt) area.append(h("p.muted.small", prompt.tip, useAI ? "" : " Without AI marking, the photo stays next to the mark scheme while you mark yourself."));
   const controls = h("div.actions",
     addPhoto, photoInput,
     useAI && h("button.btn.primary", { onclick: markAI }, "Mark with AI"),
-    h(`button.btn${useAI ? "" : ".primary"}`, { onclick: () => selfMark() }, useAI ? "Self-mark" : "Show mark scheme"));
+    h(`button.btn${useAI ? "" : ".primary"}`, { onclick: () => selfMark() }, useAI ? "Self-mark" : "Show mark scheme"),
+    onDone && h("button.btn", { onclick: async () => { clearTimeout(keepTimer); await keep(); onDone(null); } }, "Mark later"));
   area.append(text, thumbs, controls);
 
   async function showMS() {
@@ -605,7 +631,9 @@ async function structured(q, area, onDone) {
     const save = h("button.btn.primary", { disabled: score == null, onclick: async () => {
       save.disabled = true;
       const result = { score, max, method };
+      clearTimeout(keepTimer);
       await srs.record({ q, ...result, answer: text.value });
+      await saveDraft(q.id, null);
       if (onDone) onDone(result);
       else toast("Saved");
     } }, onDone ? "Save & next" : "Save");
@@ -650,6 +678,7 @@ async function summary(s) {
   const max = s.results.reduce((a, r) => a + r.max, 0);
   const qs = await Promise.all(s.results.map((r) => db.get("questions", r.qid)));
   const mins = Math.round((Date.now() - s.started) / 60e3);
+  const unmarked = await drafts();
   let paperCard = null;
   if (s.paper && s.results.length) {
     const first = await db.get("questions", s.ids[0]);
@@ -660,8 +689,13 @@ async function summary(s) {
     await db.setSetting("paperResults", saved);
     if (res) paperCard = gradeCard(res, got, s.results.length < s.ids.length && `Based on ${s.results.length} of ${s.ids.length} questions: the ones you skipped count as 0.`);
   }
+  const left = s.ids.filter((id) => id in unmarked);
   render(
     h("h1", "Session complete"),
+    left.length > 0 && h("section.card",
+      h("p", `${left.length} answer${left.length > 1 ? "s" : ""} waiting to be marked.`),
+      h("div.actions", h("button.btn.primary", { onclick: () => startSession(s.code, s.paper ? { paper: s.paper } : { ids: left, count: 0, order: "paper" }) },
+        s.paper ? "Mark this paper" : "Mark them"))),
     paperCard,
     h("section.card",
       h("div.row", h("div", h("div.muted", `${s.results.length} answered · ${mins} min`)), h("div.big", max ? `${got}/${max} · ${pct(got / max)}` : "-")),
@@ -877,7 +911,9 @@ async function settings() {
 
 async function backup() {
   const data = { format: 1, exported: new Date().toISOString(), attempts: await db.all("attempts"), srs: await db.all("srs"),
-    paperResults: await db.setting("paperResults", []), targets: await db.setting("targets", {}) };
+    paperResults: await db.setting("paperResults", []), targets: await db.setting("targets", {}),
+    // unmarked answers travel as text; photos stay on the device they were taken on
+    drafts: Object.fromEntries(Object.entries(await drafts()).map(([qid, d]) => [qid, { text: d.text, ts: d.ts }])) };
   const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), download: `alevel-progress-${new Date().toISOString().slice(0, 10)}.json` });
   a.click();
 }
@@ -889,10 +925,11 @@ async function restore(e) {
     const data = JSON.parse(await file.text());
     if (data.format !== 1) throw new Error("Unknown backup format");
     // merge: keep newest srs state per question, union of attempts (dedupe by qid+ts)
+    // every part is optional: a file can hold marked attempts, unmarked answers (drafts), or both
     const have = new Set((await db.all("attempts")).map((a) => `${a.qid}@${a.ts}`));
-    const writes = data.attempts.filter((a) => !have.has(`${a.qid}@${a.ts}`)).map(({ id, ...a }) => ["attempts", a]);
+    const writes = (data.attempts ?? []).filter((a) => !have.has(`${a.qid}@${a.ts}`)).map(({ id, ...a }) => ["attempts", a]);
     const local = new Map((await db.all("srs")).map((s) => [s.qid, s]));
-    for (const s of data.srs) if (!local.has(s.qid) || (local.get(s.qid).ts ?? 0) < (s.ts ?? 0)) writes.push(["srs", s]);
+    for (const s of data.srs ?? []) if (!local.has(s.qid) || (local.get(s.qid).ts ?? 0) < (s.ts ?? 0)) writes.push(["srs", s]);
     if (writes.length) await db.putMany(writes);
     // full-paper results: union (dedupe by paper+ts); targets: this device's choice wins
     const papers = await db.setting("paperResults", []);
@@ -900,7 +937,21 @@ async function restore(e) {
     const newPapers = (data.paperResults ?? []).filter((r) => !seen.has(`${r.paper}@${r.ts}`));
     if (newPapers.length) await db.setSetting("paperResults", [...papers, ...newPapers]);
     if (data.targets) await db.setSetting("targets", { ...data.targets, ...(await db.setting("targets", {})) });
-    toast(`Merged ${writes.length + newPapers.length} records`);
+    // drafts: the newer answer wins, and none for a question already marked since the draft was written
+    const mine = await drafts();
+    const lastMarked = new Map();
+    for (const a of await db.all("attempts")) lastMarked.set(a.qid, Math.max(lastMarked.get(a.qid) ?? 0, a.ts));
+    let newDrafts = 0;
+    for (const [qid, d] of Object.entries(data.drafts ?? {})) {
+      const ts = d.ts ?? Date.now();
+      if ((mine[qid]?.ts ?? 0) >= ts || (lastMarked.get(qid) ?? 0) >= ts) continue;
+      mine[qid] = { text: d.text ?? "", photos: mine[qid]?.photos ?? [], ts };
+      newDrafts++;
+    }
+    if (newDrafts) await db.setSetting("drafts", mine);
+    const marked = writes.length + newPapers.length;
+    const parts = [marked && `${marked} marked records`, newDrafts && `${newDrafts} unmarked answers`].filter(Boolean);
+    toast(parts.length ? `Imported ${parts.join(" and ")}` : "Nothing new to import");
   } catch (err) {
     toast(`Restore failed: ${err.message}`, 6000);
   }

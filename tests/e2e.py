@@ -104,6 +104,25 @@ try:
         pg.wait_for_function("document.querySelectorAll('#models option').length > 0", timeout=20000)
         print("models in list:", pg.eval_on_selector_all("#models option", "o => o.length"))
         pg.screenshot(path=f"{S}/8-settings.png", full_page=True)
+        # a progress file holding only unmarked answers: they wait on Practice, filled in, until marked
+        pg.set_input_files("input[type=file][accept='.json']", "tests/fixtures/drafts-9709_s25_12.json")
+        pg.wait_for_selector("#toast:has-text('Imported 11 unmarked answers')")
+        pg.goto("http://localhost:8765/#/practice/9709")
+        pg.wait_for_selector("h3:has-text('Waiting to be marked')")
+        pg.click("tr:has-text('May/Jun 2025 · Paper 12') button:has-text('Mark')")
+        pg.wait_for_selector("text=Your unmarked answer from before is filled in")
+        assert "translate the graph" in pg.input_value("textarea")
+        pg.screenshot(path=f"{S}/9-draft.png", full_page=True)
+        pg.click("button:has-text('Mark later')")  # Q1 stays unmarked
+        pg.wait_for_selector("text=Q2")
+        pg.click("text=Show mark scheme")
+        pg.click(".score >> nth=4")
+        pg.click("text=Save & next")  # Q2 marked: its draft goes
+        pg.wait_for_selector("text=Q3")
+        pg.click("text=End")
+        pg.wait_for_selector("text=10 answers waiting to be marked")
+        pg.wait_for_selector("button:has-text('Mark this paper')")
+        print("drafts: ok")
         print("sw:", pg.evaluate("navigator.serviceWorker.getRegistrations().then(r => r.length)"))
         b.close()
 except Exception:
