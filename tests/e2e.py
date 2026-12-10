@@ -42,7 +42,10 @@ try:
                 if e["code"] == "9709": e["built"] = "9999-01-01"
             route.fulfill(json=cat)
         pg.route("**/packs/index.json", newer)
-        pg.reload()
+        pg.goto("http://localhost:8765/#/")  # the home card says so too
+        pg.wait_for_selector("section.card:has(h2:has-text('Mathematics')) .tag:has-text('Update available')")
+        print("home update badge: ok")
+        pg.goto("http://localhost:8765/#/subjects")
         maths = "section.card:has(h2:has-text('Mathematics'))"
         pg.click(f"{maths} button:has-text('Update')")
         pg.wait_for_selector("#toast:has-text('Mathematics:'):has-text('questions ready')", timeout=120000)

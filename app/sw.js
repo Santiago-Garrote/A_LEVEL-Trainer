@@ -1,6 +1,6 @@
 // Offline cache for the app shell. Study data lives in IndexedDB, not here.
 // Bump VERSION whenever app files change so clients pick up the new shell.
-const VERSION = "v10";
+const VERSION = "v11";
 const SHELL = [
   "./", "index.html", "styles.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "js/app.js", "js/db.js", "js/packs.js", "js/srs.js", "js/ai.js", "js/grading.js", "vendor/fflate.js",
@@ -26,8 +26,9 @@ self.addEventListener("fetch", (e) => {
   // (The published packs site is same-origin on github.io, so match it too.)
   if (/\/packs\//i.test(url.pathname) || /\.zip$|\/index\.json$/.test(url.pathname)) return;
   if (url.pathname.includes("/api/")) return; // live job status from the laptop server
+  // no-cache: check with the server every time, or GitHub Pages' 10-minute browser cache hides updates
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request.url, { cache: "no-cache" })
       .then((res) => {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copy));

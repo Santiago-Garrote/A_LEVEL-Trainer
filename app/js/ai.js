@@ -121,28 +121,36 @@ export async function mark(q, answerText, photos = []) {
     content.push(text(`Photo ${i + 1} of the student's written working:`), image(await blobToDataURL(p)));
   }
 
-  const res = await fetch(`${API}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-      "X-Title": "A-Level Trainer",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 4000,
-      messages: [
-        { role: "system", content: SYSTEM },
-        { role: "user", content },
-      ],
-      response_format: { type: "json_schema", json_schema: { name: "marking", strict: true, schema: SCHEMA } },
-    }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error?.message ?? `OpenRouter HTTP ${res.status}`);
-  const choice = body.choices?.[0];
-  if (!choice) throw new Error("Empty response from model");
-  const result = parseJSON(choice.message?.content ?? "");
+  const ask = async () => {
+    const res = await fetch(`${API}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        "X-Title": "A-Level Trainer",
+      },
+      body: JSON.stringify({
+        model,
+        // reasoning models spend much of this thinking before they write the JSON
+        max_tokens: 16000,
+        messages: [
+          { role: "system", content: SYSTEM + "\nReply with only the JSON object described by the schema, no other text." },
+          { role: "user", content },
+        ],
+        response_format: { type: "json_schema", json_schema: { name: "marking", strict: true, schema: SCHEMA } },
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error?.message ?? `OpenRouter HTTP ${res.status}`);
+    return body;
+  };
+  // free and smaller models are flaky with JSON: one retry before giving up
+  let body, result;
+  for (let attempt = 0; attempt < 2 && !result; attempt++) {
+    body = await ask();
+    result = readResult(body.choices?.[0]);
+  }
+  if (!result) throw new Error(failure(body.choices?.[0], body.model ?? model));
   if (q.marks) result.max = q.marks;
   result.score = Math.max(0, Math.min(result.score, result.max));
   result.model = body.model ?? model;
@@ -150,13 +158,38 @@ export async function mark(q, answerText, photos = []) {
   return result;
 }
 
-function parseJSON(s) {
+/** The marking object from a reply: in the content, fenced or wrapped in prose, or (some reasoning models) in the reasoning. */
+function readResult(choice) {
+  for (const s of [choice?.message?.content, choice?.message?.reasoning]) {
+    const r = typeof s === "string" && findJSON(s);
+    if (r && Number.isFinite(Number(r.score))) {
+      return { score: Math.round(Number(r.score)), max: Number(r.max) || 0, points: Array.isArray(r.points) ? r.points : [], feedback: String(r.feedback ?? "") };
+    }
+  }
+  return null;
+}
+
+/** Last parseable {...} object holding a "score" (text around it, LaTeX braces and code fences are skipped). */
+function findJSON(s) {
   try {
     return JSON.parse(s);
-  } catch {
-    // models without structured outputs sometimes wrap JSON in prose or fences
-    const m = s.match(/\{[\s\S]*\}/);
-    if (m) return JSON.parse(m[0]);
-    throw new Error("Model did not return valid JSON. Try another model in Settings.");
+  } catch {}
+  // anchor on each "score" key from the end: its object opens at the nearest { before it and closes at some } after
+  for (let at = s.lastIndexOf('"score"'); at >= 0; at = s.lastIndexOf('"score"', at - 1)) {
+    const start = s.lastIndexOf("{", at);
+    if (start < 0) break;
+    for (let end = s.indexOf("}", at), tries = 0; end >= 0 && tries < 400; end = s.indexOf("}", end + 1), tries++) {
+      try {
+        return JSON.parse(s.slice(start, end + 1));
+      } catch {}
+    }
   }
+  return null;
+}
+
+function failure(choice, model) {
+  const why = choice?.finish_reason === "length" ? "it ran out of room before finishing"
+    : !choice?.message?.content ? "it sent back an empty reply"
+    : "its reply had no marking JSON in it";
+  return `${model} couldn't mark this: ${why}. Try again, or pick another model in Settings.`;
 }

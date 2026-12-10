@@ -78,12 +78,16 @@ async function questionsFor(code) {
 
 async function home() {
   const list = await packs();
+  const waiting = Map.groupBy(Object.keys(await drafts()), (id) => id.slice(0, 4));
   const cards = [];
+  const notices = new Map(); // code -> slot for "Update available", filled once the catalog loads
   for (const p of list) {
     const states = await srs.states(p.code);
     const vals = [...states.values()];
     const due = vals.filter((s) => srs.isDue(s)).length;
     const avg = vals.length ? vals.reduce((a, s) => a + s.last, 0) / vals.length : null;
+    const notice = h("div");
+    notices.set(p.code, notice);
     cards.push(h("section.card.subject",
       h("div.row",
         h("div",
@@ -94,8 +98,21 @@ async function home() {
       h("div.actions",
         h("a.btn.primary", { href: `#/practice/${p.code}` }, "Practice"),
         due > 0 && h("button.btn", { onclick: () => startSession(p.code, { pool: "due", count: 20 }) }, `Review ${due} due`),
-        h("a.btn", { href: `#/browse/${p.code}` }, "Browse"))));
+        h("a.btn", { href: `#/browse/${p.code}` }, "Browse")),
+      waiting.has(p.code) && h("p.small", h("a", { href: `#/practice/${p.code}` },
+        `${waiting.get(p.code).length} answer${waiting.get(p.code).length > 1 ? "s" : ""} waiting to be marked`)),
+      notice));
   }
+  // a newer build in the catalog shows on its card; offline or unreachable, nothing is shown
+  if (list.length) findCatalog().then(({ subjects }) => {
+    for (const p of list) {
+      const entry = subjects.find((e) => e.code === p.code);
+      if (entry && p.built < entry.built) {
+        notices.get(p.code).replaceChildren(h("div.row.left.small", h("span.tag", "Update available"),
+          h("a.btn.small", { href: "#/subjects" }, "Update"), h("span.muted", "Your progress is kept.")));
+      }
+    }
+  }).catch(() => {});
 
   render(
     cards.length > 0 && h("div.grid", cards),
@@ -949,9 +966,14 @@ async function restore(e) {
       newDrafts++;
     }
     if (newDrafts) await db.setSetting("drafts", mine);
+    const missing = new Set();
+    for (const qid of Object.keys(data.drafts ?? {})) if (!(await db.get("questions", qid))) missing.add(qid.slice(0, 4));
     const marked = writes.length + newPapers.length;
     const parts = [marked && `${marked} marked records`, newDrafts && `${newDrafts} unmarked answers`].filter(Boolean);
-    toast(parts.length ? `Imported ${parts.join(" and ")}` : "Nothing new to import");
+    const installed = new Map((await packs()).map((p) => [p.code, p.name]));
+    const fix = [...missing].map((c) => installed.has(c) ? `update ${installed.get(c)}` : `install ${c}`).join(", ");
+    toast((parts.length ? `Imported ${parts.join(" and ")}` : "Nothing new to import")
+      + (missing.size ? `. Some answers are for papers not on this device: ${fix} on Subjects.` : ""), missing.size ? 9000 : 3000);
   } catch (err) {
     toast(`Restore failed: ${err.message}`, 6000);
   }
