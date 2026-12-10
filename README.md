@@ -41,6 +41,7 @@ nix run .#papers -- fetch 9709 --years 2020-2024 --components 1,3
 nix run .#papers -- build 9709 [--only s23_qp_12] [--jobs 4]   # parallel, one process per core by default
 nix run .#papers -- pack 9709                              # also refreshes data/packs/index.json
 nix run .#papers -- catalog                                # rewrite index.json only
+nix run .#papers -- grading 9702 9709                      # grade thresholds + results statistics, repack (no rebuild)
 nix run .#papers -- links <papacambridge url>...           # convert links: PDF, session or subject page
 nix run .#papers -- links --dry-run <url>                  # just list the papers found
 ```
@@ -49,6 +50,7 @@ nix run .#papers -- links --dry-run <url>                  # just list the paper
 - Default components and syllabus topics per subject live in `pipeline/subjects.json`. Currently that's 9702 Physics and 9709 Mathematics. To add a subject, add an entry with its components and topic keywords. Topic tagging is keyword based; questions with no match show up as "Untagged".
 - `links` accepts PapaCambridge links: a paper PDF (converted with its mark scheme), a session page such as `.../as-and-a-level-physics-9702-2023-may-june`, or a subject page such as `.../as-and-a-level-chemistry-9701` (every session from 2018). A subject that isn't in `subjects.json` gets a basic entry in `data/subjects-local.json` (all components, no topic tags) so it works straight away; add it to `subjects.json` with topic keywords to tag it.
 - Papers with a separate **insert** (source texts, scores) get it attached to every question, shown under *Insert*. Essay mark schemes' **level descriptors / marking grids** are attached too, shown under *Marking grid*. Both are sent to the AI marker.
+- **Grades:** each session's grade thresholds (`<code>_<session>_gt.pdf` on PapaCambridge) and Cambridge's results statistics (cumulative % of candidates per grade, AS and A Level, every series from 2021, listed on cambridgeinternational.org) are downloaded with the papers and stored in the pack. A full paper then gets a grade and an approximate place among that series' candidates, and Progress shows a predicted grade from practice against a target. Statistics are matched by subject name. Where Cambridge uses a different name, set it in `subjects.json` as `"stats": {"as": "General Paper", "al": null}` (`null` = not published for that level).
 - Question detection relies on the CAIE layout (bold question numbers in the left margin; landscape "Question / Answer / Marks" mark-scheme tables, 2018+). Watch the build output for papers reporting 0 questions or missing mark-scheme sections.
 
 ## Using it

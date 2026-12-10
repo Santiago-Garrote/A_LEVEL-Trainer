@@ -174,3 +174,12 @@ details.card summary { cursor: pointer; padding: 0.2rem 0; }
 .pages-box { margin-top: 0.75rem; border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; }
 .pages-box summary { cursor: pointer; font-weight: 600; }
 .pages .qimg { margin-top: 0.5rem; }
+
+/* grades */
+.grade { font-size: 2.2rem; font-weight: 800; line-height: 1; min-width: 2.5ch; text-align: center; }
+.gradebox { border: 1px solid var(--chip); border-radius: 10px; padding: 0.75rem; margin: 0.75rem 0; }
+.gradebox .verdict { margin: 0; }
+label.inline { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0.5rem 0; }
+label.inline select { width: auto; }
+.goodtxt { color: var(--good); font-weight: 600; }
+.badtxt { color: var(--bad); font-weight: 600; }

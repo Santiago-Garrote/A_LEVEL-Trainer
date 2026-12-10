@@ -106,17 +106,20 @@
   },
   "8695": {
     "name": "English Language & Literature",
+    "stats": {"as": "Language and Literature in English", "al": null},
     "since": 2021,
     "components": {"1": "Paper 1 · Reading (AS)", "2": "Paper 2 · Writing (AS)"},
     "topics": []
   },
   "9844": {
     "name": "Spanish Language & Literature",
+    "stats": {"as": null, "al": "Spanish Language and Literature"},
     "components": {"1": "Paper 1", "2": "Paper 2", "3": "Paper 3"},
     "topics": []
   },
   "8021": {
     "name": "English General Paper",
+    "stats": {"as": "General Paper", "al": null},
     "components": {"1": "Paper 1 · Essay (AS)", "2": "Paper 2 · Comprehension (AS)"},
     "topics": []
   },

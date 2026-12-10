@@ -1,6 +1,7 @@
 import * as db from "./db.js";
 import * as srs from "./srs.js";
 import * as ai from "./ai.js";
+import * as grading from "./grading.js";
 import { importPack, deletePack, install, findCatalog, sources as packSources } from "./packs.js";
 
 const main = document.getElementById("main");
@@ -458,6 +459,7 @@ async function startSession(code, { ids, count = 10, order = "random", pool, pap
     // CAIE allows roughly 1.25–1.5 min per mark; used only for full papers
     limit: paper ? Math.round(marks * 1.4) * 60e3 : null,
     title: paper ? paperLabel(pick[0]) : `${pick.length} questions`,
+    paper: paper ?? null,
   };
   await db.setSetting("session", session);
   location.hash = "#/session";
@@ -635,8 +637,19 @@ async function summary(s) {
   const max = s.results.reduce((a, r) => a + r.max, 0);
   const qs = await Promise.all(s.results.map((r) => db.get("questions", r.qid)));
   const mins = Math.round((Date.now() - s.started) / 60e3);
+  let paperCard = null;
+  if (s.paper && s.results.length) {
+    const first = await db.get("questions", s.ids[0]);
+    const pack = first && await db.get("packs", first.subject);
+    const res = pack && grading.paperResult(pack, first, got);
+    const saved = await db.setting("paperResults", []);
+    saved.push({ paper: s.paper, subject: first.subject, ts: Date.now(), score: got, answered: s.results.length, total: s.ids.length });
+    await db.setSetting("paperResults", saved);
+    if (res) paperCard = gradeCard(res, got, s.results.length < s.ids.length && `Based on ${s.results.length} of ${s.ids.length} questions: the ones you skipped count as 0.`);
+  }
   render(
     h("h1", "Session complete"),
+    paperCard,
     h("section.card",
       h("div.row", h("div", h("div.muted", `${s.results.length} answered · ${mins} min`)), h("div.big", max ? `${got}/${max} · ${pct(got / max)}` : "-")),
       max ? bar(got / max) : null,
@@ -648,6 +661,25 @@ async function summary(s) {
       h("a.btn.primary", { href: `#/practice/${s.code}` }, "Practice again"),
       h("a.btn", { href: "#/" }, "Home")),
   );
+}
+
+/** Where a mark sits among Cambridge's candidates: "top 20%" in the upper half, "bottom 30%" below it. */
+const cohortText = (top, cohort) =>
+  top <= 50 ? `About the top ${top}% of ${cohort}` : `About the bottom ${Math.max(1, 100 - top)}% of ${cohort}`;
+
+/** Grade and cohort position for a full paper, with that session's thresholds. */
+function gradeCard(res, mark, note) {
+  const [, ...bounds] = res.thresholds;
+  return h("section.card.gradecard",
+    h("div.row",
+      h("div",
+        h("div.muted", "Grade on this paper"),
+        res.top != null && h("div", cohortText(res.top, res.cohort))),
+      h("div.grade", res.grade)),
+    h("p.muted.small", `${mark}/${res.max} · thresholds that session: `,
+      ["A", "B", "C", "D", "E"].map((g, i) => bounds[i] != null ? `${g} ${bounds[i]}` : null).filter(Boolean).join(" · ")),
+    note && h("p.muted.small", note),
+    h("p.muted.small", "Estimated from Cambridge's published grade thresholds and results statistics. A single paper has no A*."));
 }
 
 // ------------------------------------------------------------------ browse & single question
@@ -694,6 +726,8 @@ async function progress() {
   const list = await packs();
   if (!list.length) return render(h("p.muted", "Import a subject first."));
   const attempts = await db.all("attempts");
+  const targets = await db.setting("targets", {});
+  const paperResults = await db.setting("paperResults", []);
   const sections = [];
   for (const p of list) {
     const qs = await questionsFor(p.code);
@@ -719,12 +753,59 @@ async function progress() {
     sections.push(h("section.card",
       h("h2", p.name),
       h("p.muted", `${states.size}/${qs.length} questions attempted · ${recent.length} attempts total · ${week.length} this week · ${[...states.values()].filter((s) => srs.isDue(s)).length} due for review`),
+      gradeSection(p, qs, states, targets, paperResults),
       h("h3", "By paper"),
       group((q) => q.component, (c) => p.components[c] ?? `Paper ${c}`),
       p.topics.length > 0 && h("h3", "By topic ", h("span.muted.small", "(average of latest score per question)")),
       p.topics.length > 0 && group((q) => (q.topics.length ? q.topics : ["_none"]), (t) => topicName[t] ?? "Untagged")));
   }
   render(h("h1", "Progress"), sections);
+}
+
+/** Predicted grade against a target, per paper, plus recent full-paper grades (nothing without grading data). */
+function gradeSection(p, qs, states, targets, paperResults) {
+  const pred = grading.predict(p, qs, states, targets[p.code]);
+  if (!pred) return null;
+  const levelName = pred.level === "al" ? "A Level" : "AS Level";
+  const choices = pred.level === "al" ? grading.GRADES : grading.GRADES.slice(1);
+  const target = h("select", { "aria-label": "Target grade", onchange: async (e) => {
+    const all = await db.setting("targets", {});
+    if (e.target.value) all[p.code] = e.target.value;
+    else delete all[p.code];
+    await db.setSetting("targets", all);
+    progress();
+  } }, h("option", { value: "" }, "No target"), choices.map((g) => h("option", { value: g, selected: targets[p.code] === g }, g)));
+
+  const byPaper = Map.groupBy(qs, (q) => q.paper);
+  const recentPapers = paperResults.filter((r) => r.subject === p.code && byPaper.has(r.paper)).sort((a, b) => b.ts - a.ts).slice(0, 5);
+  return h("div.gradebox",
+    h("div.row",
+      h("div",
+        h("div.muted", `Predicted ${levelName} grade`),
+        pred.grade
+          ? h("div.small", pred.top != null ? cohortText(pred.top, pred.cohort) : "")
+          : h("div.small.muted", "Practise at least 15 marks' worth of a paper to get a prediction.")),
+      h("div.grade", pred.grade ?? "–")),
+    h("div.row.left", h("label.inline", "Target ", target),
+      pred.onTrack != null && h(`span.verdict.${pred.onTrack ? "good" : "bad"}`, pred.onTrack ? "On track" : "Below target")),
+    h("table.stats", h("tbody",
+      h("tr.muted.small", h("td", "Paper"), h("td.num", "You"), h("td.num", "Grade"), h("td.num", targets[p.code] ? `For ${targets[p.code]}` : "")),
+      pred.papers.filter((x) => x.questions).map((x) => h("tr",
+        h("td", p.components[x.component] ?? `Paper ${x.component}`),
+        h("td.num", x.ratio != null ? pct(x.ratio) : "-"),
+        h("td.num", x.grade ?? h("span.muted", "–")),
+        h("td.num", x.needed != null ? h(`span.${x.ratio >= x.needed ? "good" : "bad"}txt`, pct(x.needed)) : ""))))),
+    recentPapers.length > 0 && h("h3", "Full papers"),
+    recentPapers.length > 0 && h("table.stats", h("tbody", recentPapers.map((r) => {
+      const q = byPaper.get(r.paper)[0];
+      const res = grading.paperResult(p, q, r.score);
+      return h("tr",
+        h("td", paperLabel(q), h("div.muted.small", new Date(r.ts).toLocaleDateString() + (r.answered < r.total ? ` · ${r.answered}/${r.total} answered` : ""))),
+        h("td.num", res ? `${r.score}/${res.max}` : r.score),
+        h("td.num", res?.grade ?? "-"),
+        h("td.num.muted", res?.top == null ? "" : res.top <= 50 ? `top ${res.top}%` : `bottom ${Math.max(1, 100 - res.top)}%`));
+    }))),
+    h("p.muted.small", "Estimates from your latest score on each question, against Cambridge's published grade thresholds (2023 onwards) and results statistics."));
 }
 
 // ------------------------------------------------------------------ settings
@@ -782,7 +863,8 @@ async function settings() {
 }
 
 async function backup() {
-  const data = { format: 1, exported: new Date().toISOString(), attempts: await db.all("attempts"), srs: await db.all("srs") };
+  const data = { format: 1, exported: new Date().toISOString(), attempts: await db.all("attempts"), srs: await db.all("srs"),
+    paperResults: await db.setting("paperResults", []), targets: await db.setting("targets", {}) };
   const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), download: `alevel-progress-${new Date().toISOString().slice(0, 10)}.json` });
   a.click();
 }
@@ -799,7 +881,13 @@ async function restore(e) {
     const local = new Map((await db.all("srs")).map((s) => [s.qid, s]));
     for (const s of data.srs) if (!local.has(s.qid) || (local.get(s.qid).ts ?? 0) < (s.ts ?? 0)) writes.push(["srs", s]);
     if (writes.length) await db.putMany(writes);
-    toast(`Merged ${writes.length} records`);
+    // full-paper results: union (dedupe by paper+ts); targets: this device's choice wins
+    const papers = await db.setting("paperResults", []);
+    const seen = new Set(papers.map((r) => `${r.paper}@${r.ts}`));
+    const newPapers = (data.paperResults ?? []).filter((r) => !seen.has(`${r.paper}@${r.ts}`));
+    if (newPapers.length) await db.setSetting("paperResults", [...papers, ...newPapers]);
+    if (data.targets) await db.setSetting("targets", { ...data.targets, ...(await db.setting("targets", {})) });
+    toast(`Merged ${writes.length + newPapers.length} records`);
   } catch (err) {
     toast(`Restore failed: ${err.message}`, 6000);
   }

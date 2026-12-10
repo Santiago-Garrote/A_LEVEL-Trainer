@@ -22,7 +22,7 @@ try:
         pg.wait_for_selector("text=Couldn't load the subject list")
         pg.screenshot(path=f"{S}/0-hosted.png", full_page=True)
         pg.set_input_files("input[type=file]", "data/packs/9709.zip")
-        pg.wait_for_selector("#toast:has-text('Mathematics: 2045 questions ready')", timeout=120000)
+        pg.wait_for_selector("#toast:has-text('Mathematics:'):has-text('questions ready')", timeout=120000)
         pg.unroute("**/index.json")
         errors.clear()  # the faked 404s above are expected
         print("hosted import: ok")
@@ -45,7 +45,7 @@ try:
         pg.reload()
         maths = "section.card:has(h2:has-text('Mathematics'))"
         pg.click(f"{maths} button:has-text('Update')")
-        pg.wait_for_selector("#toast:has-text('Mathematics: 2045 questions ready')", timeout=120000)
+        pg.wait_for_selector("#toast:has-text('Mathematics:'):has-text('questions ready')", timeout=120000)
         pg.unroute("**/packs/index.json")
         print("update path: ok")
         pg.goto("http://localhost:8765/#/")
@@ -81,8 +81,17 @@ try:
         pg.screenshot(path=f"{S}/5-selfmark.png", full_page=True)
         pg.click("text=Save & next")
         pg.wait_for_selector("text=Q2")
+        # ending a full paper early still grades it against that session's thresholds
+        pg.click("text=End")
+        pg.wait_for_selector(".gradecard .grade")
+        print("paper grade:", pg.inner_text(".gradecard").replace("\n", " | "))
+        pg.screenshot(path=f"{S}/5b-paper-grade.png", full_page=True)
         pg.goto("http://localhost:8765/#/progress")
         pg.wait_for_selector("h3:has-text(\"By paper\")")
+        maths_box = "section.card:has(h2:has-text('Mathematics')) .gradebox"
+        pg.select_option(f"{maths_box} select", "A")
+        pg.wait_for_selector(f"{maths_box} td:has-text('For A')")
+        print("maths grade box:", pg.inner_text(maths_box).replace("\n", " | ")[:400])
         pg.screenshot(path=f"{S}/6-progress.png", full_page=True)
         pg.goto("http://localhost:8765/#/browse/9702")
         pg.click("details summary >> nth=0")

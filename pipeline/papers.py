@@ -4,6 +4,7 @@
   python pipeline/papers.py fetch 9702 --years 2019-2024 --components 1,2,4
   python pipeline/papers.py build 9702
   python pipeline/papers.py pack 9702      # also refreshes data/packs/index.json
+  python pipeline/papers.py grading 9702   # grade thresholds + results statistics, then repack
 
 Output pack: data/packs/<code>.zip  (pack.json + img/*.webp). index.json lists every pack
 for the app's Subjects page (served at /packs/ by `nix run .#serve`).
@@ -66,6 +67,7 @@ def fetch(code, years, components, delay):
                     download(s, stem % "in", out, delay, remember_missing=True)  # source booklet, if any
                     got += 1
     print(f"{got} question papers available in {out}")
+    fetch_grading(code, sessions_in(code), delay)
 
 
 def download(s, stem, out, delay, remember_missing=False):
@@ -193,6 +195,7 @@ def from_links(urls, delay=0.5, jobs=None, dry_run=False, builder=None):
             download(s, st.replace("_qp_", "_in_"), out, delay, remember_missing=True)
         if len(ok) < len(wanted):
             print(f"  ! {len(wanted) - len(ok)} papers couldn't be downloaded", flush=True)
+        fetch_grading(code, sessions_in(code), delay)
         if ok:
             if builder:
                 built.append(builder.submit(build_and_pack, code, ok, jobs))
@@ -271,6 +274,142 @@ def check(code):
     for b in bad:
         print("  - " + b)
     return len(bad)
+
+
+# ---------------------------------------------------------------- grade thresholds and results statistics
+
+# Cambridge's results statistics: cumulative % of candidates at each grade, per subject name, per series
+STATS_PAGE = ("https://www.cambridgeinternational.org/programmes-and-qualifications/cambridge-advanced/"
+              "cambridge-international-as-and-a-levels/results-statistics/")
+STATS_LINK_RE = re.compile(r"Images/\d+-cambridge-international-(as|a)-level-(?:results?-)?statistics?-(march|june|november)-(\d{4})\.pdf")
+SERIES = {"march": "m", "june": "s", "november": "w"}
+STATS_DIR = DATA / "raw" / "_stats"
+_stats_fetched = False
+
+
+def sessions_in(code):
+    """Sessions with downloaded question papers, e.g. {"s23", "w23"}."""
+    return {f"{m.group(2)}{m.group(3)}" for p in (DATA / "raw" / code).glob(f"{code}_*_qp_*.pdf") if (m := PAPER_RE.match(p.stem))}
+
+
+def fetch_grading(code, sessions, delay=0.5):
+    """Download each session's grade thresholds (<code>_<sess>_gt.pdf) and, once per run, Cambridge's results statistics."""
+    global _stats_fetched
+    s = requests.Session()
+    s.headers["User-Agent"] = "Mozilla/5.0 (A-Level Trainer personal study)"
+    out = DATA / "raw" / code
+    out.mkdir(parents=True, exist_ok=True)
+    for sess in sorted(sessions):
+        download(s, f"{code}_{sess}_gt", out, delay)
+    if _stats_fetched:
+        return
+    _stats_fetched = True
+    try:
+        links = {m.group(0) for m in STATS_LINK_RE.finditer(s.get(STATS_PAGE, timeout=60).text)}
+    except requests.RequestException as e:
+        print(f"  ! results statistics page: {e} (using the ones already downloaded)", flush=True)
+        return
+    STATS_DIR.mkdir(parents=True, exist_ok=True)
+    for link in sorted(links):
+        level, series, year = STATS_LINK_RE.fullmatch(link).groups()
+        path = STATS_DIR / f"{'as' if level == 'as' else 'al'}_{SERIES[series]}{year[2:]}.pdf"
+        if path.exists() and path.stat().st_size > 0:
+            continue
+        try:
+            r = s.get("https://www.cambridgeinternational.org/" + link, timeout=60)
+        except requests.RequestException as e:
+            print(f"  ! {link}: {e}")
+            continue
+        time.sleep(delay)
+        if r.status_code == 200 and r.content.startswith(b"%PDF"):
+            path.with_suffix(".part").write_bytes(r.content)
+            path.with_suffix(".part").replace(path)
+            print(f"  + results statistics {path.stem}", flush=True)
+
+
+THRESHOLD = r"(\d+|[–-])"
+COMPONENT_RE = re.compile(rf"Component (\d{{1,2}}) (\d+) {' '.join([THRESHOLD] * 5)}")
+# option code, max after weighting, components, A* (or – for AS options), A..E
+OPTION_RE = re.compile(rf"\b([A-Z][A-Z0-9]{{0,3}}) (\d+) ((?:\d{{1,2}}, )*\d{{1,2}}) {' '.join([THRESHOLD] * 6)}(?= |$)")
+
+
+def parse_thresholds(path):
+    """{"components": {"12": [max, A, B, C, D, E]}, "options": [(components, max, A*, A, B, C, D, E)]}; – becomes None."""
+    text = " ".join(" ".join(p.get_text().split()) for p in fitz.open(path))
+    num = lambda v: None if v in "–-" else int(v)
+    comps = {m.group(1).zfill(2): [int(m.group(2)), *map(num, m.groups()[2:])] for m in COMPONENT_RE.finditer(text)}
+    # the component table comes first; options are only searched after it so its rows can't match
+    tail = text[text.find("overall thresholds"):] if "overall thresholds" in text else ""
+    options = [(m.group(3).split(", "), int(m.group(2)), *map(num, m.groups()[3:])) for m in OPTION_RE.finditer(tail)]
+    return {"components": comps, "options": options}
+
+
+NUM_LINE = re.compile(r"^(\d+(?:\.\d+)?|[–-])$")
+
+
+def parse_stats(path):
+    """Results statistics PDF -> {subject name: cumulative % per grade}: AS [a..e], A Level [A*, A..E]."""
+    lines = [l.strip() for p in fitz.open(path) for l in p.get_text().splitlines() if l.strip()]
+    # one header line per column ("% achieving …", "% receiving …", "% candidates …") sets how many numbers a row has
+    cols = sum(1 for l in lines[:40] if l.startswith("%"))
+    keep = 6 if path.stem.startswith("al") else 5
+    rows, name, nums = {}, None, []
+    for line in lines:
+        if NUM_LINE.match(line):
+            nums.append(None if line in "–-" else float(line))
+            if len(nums) == cols and name:
+                rows[name] = nums[:keep]
+                name, nums = None, []
+        else:
+            name, nums = line, []
+    return rows
+
+
+def norm_name(s):
+    return re.sub(r"[^a-z]", "", s.lower().replace("&", "and"))
+
+
+def grading(code):
+    """Grade data for a pack, from the threshold and statistics PDFs on disk (None if there are none).
+
+    thresholds: {"s23": {"12": [max, A, B, C, D, E]}}
+    astar:      {"s23": where A* sits on the grade scale (5 = A, 6 = full marks), from the A Level options}
+    asComponents: components that count towards AS options (the others are A Level only)
+    stats:      {"s23": {"as": [a, b, c, d, e], "al": [A*, A, B, C, D, E]}}, cumulative % of candidates
+    """
+    thresholds, astar, as_comps = {}, {}, set()
+    for p in sorted((DATA / "raw" / code).glob(f"{code}_*_gt.pdf")):
+        sess = p.stem.split("_")[1]
+        t = parse_thresholds(p)
+        if not t["components"]:
+            print(f"  ! {p.stem}: no component thresholds found", flush=True)
+            continue
+        thresholds[sess] = t["components"]
+        spots = []
+        for comps, mx, a_star, a, *_ in t["options"]:
+            if a_star is None:
+                # an AS option combines papers; single-component options (e.g. a practical) aren't AS routes
+                if len(comps) > 1:
+                    as_comps.update(c.lstrip("0")[:1] for c in comps)
+            elif a is not None and mx > a:
+                spots.append(5 + (a_star - a) / (mx - a))
+        if spots:
+            astar[sess] = round(sum(spots) / len(spots), 3)
+    if not thresholds:
+        return None
+    if not astar:  # AS-only syllabus: its options have no A* column
+        as_comps = {v.lstrip("0")[:1] for t in thresholds.values() for v in t}
+    names = subject(code).get("stats", {})
+    stats = {}
+    for p in sorted(STATS_DIR.glob("*.pdf")) if STATS_DIR.exists() else []:
+        level, sess = p.stem.split("_")
+        want = names.get(level, subject(code)["name"])
+        if not want:
+            continue
+        row = next((v for k, v in parse_stats(p).items() if norm_name(k) == norm_name(want)), None)
+        if row:
+            stats.setdefault(sess, {})[level] = row
+    return {"thresholds": thresholds, "astar": astar, "asComponents": sorted(as_comps), "stats": stats}
 
 
 # ---------------------------------------------------------------- question papers
@@ -738,6 +877,10 @@ def pack(code):
                    for t in meta.get("topics", [])],
         "questions": questions,
     }
+    if grades := grading(code):
+        manifest["grading"] = grades
+        print(f"  grading: thresholds for {len(grades['thresholds'])}/{len(sessions_in(code))} sessions, "
+              f"results statistics for {len(grades['stats'])} sessions", flush=True)
     dest = DATA / "packs" / f"{code}.zip"
     dest.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest, "w") as z:
@@ -796,6 +939,9 @@ def main():
     lk.add_argument("--delay", type=float, default=0.5)
     lk.add_argument("--jobs", type=int)
     lk.add_argument("--dry-run", action="store_true", help="only list the papers found")
+    gr = sub.add_parser("grading", help="download grade thresholds + results statistics and repack (no rebuild)")
+    gr.add_argument("codes", nargs="+")
+    gr.add_argument("--delay", type=float, default=0.5)
     a = sub.add_parser("all", help="fetch + build + pack")
     a.add_argument("code")
     a.add_argument("--years", default="2019-2024")
@@ -809,6 +955,12 @@ def main():
         return add(args.targets, args.delay, args.jobs) and 0  # problems are reported, not fatal
     if args.cmd == "check":
         return check(args.code) and 0
+    if args.cmd == "grading":
+        for code in args.codes:
+            subject(code)
+            fetch_grading(code, sessions_in(code), args.delay)
+            pack(code)
+        return
     if args.cmd == "links":
         return from_links(args.urls, args.delay, args.jobs, args.dry_run)
 
