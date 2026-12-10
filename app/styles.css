@@ -183,3 +183,6 @@ label.inline { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0
 label.inline select { width: auto; }
 .goodtxt { color: var(--good); font-weight: 600; }
 .badtxt { color: var(--bad); font-weight: 600; }
+
+pre.answer { white-space: pre-wrap; font: inherit; font-size: 0.9rem; background: var(--chip); padding: 0.6rem; border-radius: 8px; }
+.markrow .scores { margin-top: 0.5rem; }

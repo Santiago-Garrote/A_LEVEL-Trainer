@@ -1,6 +1,6 @@
 """End-to-end smoke test: installs packs from the Subjects page (served from data/packs) and walks every screen.
 Screenshots go to tests/out/ (or the dir given as first arg). Run: nix run .#test"""
-import subprocess, time, sys
+import json, re, subprocess, time, sys
 from playwright.sync_api import sync_playwright
 S = sys.argv[1] if len(sys.argv) > 1 else "tests/out"
 import os; os.makedirs(S, exist_ok=True)
@@ -40,7 +40,10 @@ try:
             cat = route.fetch().json()
             for e in cat["subjects"]:
                 if e["code"] == "9709": e["built"] = "9999-01-01"
-            route.fulfill(json=cat)
+            try:
+                route.fulfill(json=cat)
+            except Exception:  # the page navigated away while the home page's catalog check was in flight
+                pass
         pg.route("**/packs/index.json", newer)
         pg.goto("http://localhost:8765/#/")  # the home card says so too
         pg.wait_for_selector("section.card:has(h2:has-text('Mathematics')) .tag:has-text('Update available')")
@@ -124,8 +127,35 @@ try:
         pg.wait_for_selector("text=Q3")
         pg.click("text=End")
         pg.wait_for_selector("text=10 answers waiting to be marked")
-        pg.wait_for_selector("button:has-text('Mark this paper')")
+        pg.wait_for_selector("button:has-text('Mark it myself')")  # no key yet: no AI option
         print("drafts: ok")
+        # whole paper marked by a fake OpenRouter: check what it is sent, review, save, grade
+        sent = []
+        def fake_ai(route):
+            body = route.request.post_data_json
+            sent.append(body)
+            user = " ".join(c.get("text", "") for c in body["messages"][1]["content"] if c["type"] == "text")
+            marks = int(re.search(r"QUESTION \((\d+) marks", user).group(1))
+            route.fulfill(json={"model": "fake/model", "choices": [{"message": {"content": "```json\n" + json.dumps(
+                {"score": marks // 2, "max": marks, "points": [{"part": "all", "awarded": marks // 2, "available": marks, "comment": "half"}], "feedback": "Fake marking."}) + "\n```"}}]})
+        pg.route("https://openrouter.ai/api/v1/chat/completions", fake_ai)
+        pg.goto("http://localhost:8765/#/settings")
+        pg.fill("input[type=password]", "sk-or-test")
+        pg.click("button:has-text('Save') >> nth=0")
+        pg.goto("http://localhost:8765/#/practice/9709")
+        pg.click("tr:has-text('May/Jun 2025 · Paper 12') a:has-text('Mark whole paper with AI')")
+        pg.wait_for_selector("text=10 of 10 answers marked", timeout=60000)
+        system = sent[0]["messages"][0]["content"]
+        assert "Mathematics-Specific Marking Principles" in system and "marks are not deducted for errors" in system, system[:300]
+        q5 = [b for b in sent if "4cos2x" in json.dumps(b) or "draw something" in json.dumps(b)]
+        assert any("no photo of a drawing was provided" in json.dumps(b) for b in sent), "missing-sketch note not sent"
+        print(f"markall: {len(sent)} AI requests, rules in system prompt, sketch note sent")
+        pg.click(".markrow:has-text('Q3') .score >> nth=1")  # overrule one AI mark
+        pg.screenshot(path=f"{S}/10-markall.png", full_page=True)
+        pg.click("button:has-text('Save marks & see grade')")
+        pg.wait_for_selector(".gradecard .grade")
+        print("markall grade:", pg.inner_text(".gradecard").split("\n")[0:3])
+        pg.unroute("https://openrouter.ai/api/v1/chat/completions")
         print("sw:", pg.evaluate("navigator.serviceWorker.getRegistrations().then(r => r.length)"))
         b.close()
 except Exception:

@@ -66,6 +66,18 @@ Mark the student's answer strictly against the official mark scheme provided, fo
 - If the student only answered some parts, still report every part so they see what they missed.
 Be concise and specific. Address the student directly.`;
 
+/** The system prompt: the examiner role plus, when the pack has them, Cambridge's own marking rules for this paper. */
+function systemPrompt(rules) {
+  if (!rules) return SYSTEM;
+  return `${SYSTEM}
+
+Below are Cambridge's own marking rules, copied from the front of this paper's mark scheme (generic principles,
+subject-specific principles, mark types and annotations). Apply them exactly as an examiner would; where they
+are more specific than the guidance above, they win.
+
+${rules}`;
+}
+
 async function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -94,6 +106,7 @@ const text = (t) => ({ type: "text", text: t });
 export async function mark(q, answerText, photos = []) {
   const { key, model } = await config();
   if (!key) throw new Error("No OpenRouter API key set (Settings).");
+  const rules = (await db.get("packs", q.subject))?.principles?.[String(q.component)];
 
   const qImg = await blobToDataURL(await db.get("images", q.image));
   const msBlob = q.msImage && (await db.get("images", q.msImage));
@@ -117,6 +130,10 @@ export async function mark(q, answerText, photos = []) {
     content.push(text("No mark scheme is available: mark as an expert examiner would, and say so in the feedback."));
   }
   content.push(text(`STUDENT ANSWER (typed):\n${answerText?.trim() || "(none typed)"}`));
+  if (q.photo === "drawing" && !photos.length) {
+    content.push(text("NOTE: this question asks the student to draw something (a sketch, graph or diagram) and no photo of a drawing was provided. " +
+      "Marks that need the drawing itself cannot be awarded for a written description of it; mark the other parts as normal, and say in the feedback that the sketch was missing."));
+  }
   for (const [i, p] of photos.entries()) {
     content.push(text(`Photo ${i + 1} of the student's written working:`), image(await blobToDataURL(p)));
   }
@@ -134,7 +151,7 @@ export async function mark(q, answerText, photos = []) {
         // reasoning models spend much of this thinking before they write the JSON
         max_tokens: 16000,
         messages: [
-          { role: "system", content: SYSTEM + "\nReply with only the JSON object described by the schema, no other text." },
+          { role: "system", content: systemPrompt(rules) + "\n\nReply with only the JSON object described by the schema, no other text." },
           { role: "user", content },
         ],
         response_format: { type: "json_schema", json_schema: { name: "marking", strict: true, schema: SCHEMA } },

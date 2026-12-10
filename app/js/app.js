@@ -435,10 +435,10 @@ async function practice(code) {
         })),
         h("button.btn", { onclick: () => startSession(code, { paper: paperPick.value }) }, "Start paper")),
       waiting.size > 0 && h("h3", "Waiting to be marked"),
-      waiting.size > 0 && h("table.stats", h("tbody", [...waiting].sort().reverse().map(([paper, list]) => h("tr",
+      waiting.size > 0 && h("table.stats", h("tbody", await Promise.all([...waiting].sort().reverse().map(async ([paper, list]) => h("tr",
         h("td", paperLabel(qs.find((x) => x.paper === paper))),
         h("td.num.muted", `${list.length} answer${list.length > 1 ? "s" : ""}`),
-        h("td.num", h("button.btn.small", { onclick: () => startSession(code, { paper }) }, "Mark"))))))),
+        h("td.num", await markChoices(code, paper, true)))))))),
   );
 
   drawTopics();
@@ -711,8 +711,8 @@ async function summary(s) {
     h("h1", "Session complete"),
     left.length > 0 && h("section.card",
       h("p", `${left.length} answer${left.length > 1 ? "s" : ""} waiting to be marked.`),
-      h("div.actions", h("button.btn.primary", { onclick: () => startSession(s.code, s.paper ? { paper: s.paper } : { ids: left, count: 0, order: "paper" }) },
-        s.paper ? "Mark this paper" : "Mark them"))),
+      s.paper ? await markChoices(s.code, s.paper)
+        : h("div.actions", h("button.btn.primary", { onclick: () => startSession(s.code, { ids: left, count: 0, order: "paper" }) }, "Mark them"))),
     paperCard,
     h("section.card",
       h("div.row", h("div", h("div.muted", `${s.results.length} answered · ${mins} min`)), h("div.big", max ? `${got}/${max} · ${pct(got / max)}` : "-")),
@@ -744,6 +744,97 @@ function gradeCard(res, mark, note) {
       ["A", "B", "C", "D", "E"].map((g, i) => bounds[i] != null ? `${g} ${bounds[i]}` : null).filter(Boolean).join(" · ")),
     note && h("p.muted.small", note),
     h("p.muted.small", "Estimated from Cambridge's published grade thresholds and results statistics. A single paper has no A*."));
+}
+
+/** "Mark whole paper with AI" (when a key is set) and "Mark it myself" for a paper with answers waiting. */
+async function markChoices(code, paper, small = false) {
+  const cls = small ? ".small" : "";
+  return h("div.actions",
+    (await ai.enabled()) && h(`a.btn.primary${cls}`, { href: `#/markall/${paper}` }, "Mark whole paper with AI"),
+    h(`button.btn${cls}`, { onclick: () => startSession(code, { paper }) }, "Mark it myself"));
+}
+
+/**
+ * Mark every answer of a sat paper with AI at once, then review: each mark can be changed before saving.
+ * Saving records them all, clears the drafts and shows the paper's grade (unanswered questions count as 0).
+ */
+async function markAll(paper) {
+  const code = paper.slice(0, 4);
+  const qs = (await questionsFor(code)).filter((q) => q.paper === paper);
+  if (!qs.length) return (location.hash = "#/");
+  const saved = await drafts();
+  const rows = qs.map((q) => ({ q, draft: saved[q.id], max: q.marks ?? (q.type === "mcq" ? 1 : 10), score: null, method: "ai" }));
+  const answered = rows.filter((r) => r.draft);
+  const status = h("p.muted");
+  const save = h("button.btn.primary", { disabled: true, onclick: finish }, "Save marks & see grade");
+  const refresh = () => {
+    const done = answered.filter((r) => r.score != null).length;
+    status.textContent = `${done} of ${answered.length} answers marked` + (rows.length > answered.length ? ` · ${rows.length - answered.length} not answered (count as 0)` : "");
+    save.disabled = done < answered.length;
+  };
+
+  function row(r) {
+    const box = h("section.card.markrow");
+    const state = h("span.muted.small");
+    const detail = h("div");
+    const picks = h("div.scores", Array.from({ length: r.max + 1 }, (_, n) => h("button.score", { "aria-pressed": "false", onclick: () => pick(n) }, n)));
+    function pick(n) {
+      r.score = n;
+      r.method = r.aiScore != null ? "ai" : "self"; // an AI mark you adjust is still recorded as AI-marked
+      picks.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === n)));
+      refresh();
+    }
+    async function run() {
+      state.textContent = "Marking…";
+      detail.replaceChildren();
+      try {
+        const res = await ai.mark(r.q, r.draft.text, r.draft.photos ?? []);
+        r.aiScore = res.score;
+        state.textContent = `AI: ${res.score}/${res.max}`;
+        detail.replaceChildren(
+          h("table", h("tbody", res.points.map((p) => h("tr", h("td", p.part), h("td.num", `${p.awarded}/${p.available}`), h("td", p.comment))))),
+          h("p", res.feedback));
+        pick(res.score);
+      } catch (err) {
+        state.textContent = "Couldn't mark: pick the score yourself, or retry.";
+        detail.replaceChildren(h("p.muted.small", err.message), h("button.btn.small", { onclick: () => queue([r]) }, "Retry"));
+      }
+    }
+    r.run = run;
+    box.append(
+      h("div.row", h("div", h("a", { href: `#/q/${r.q.id}` }, h("strong", `Q${r.q.number}`)), " ", h("span.muted", `${r.max} mark${r.max > 1 ? "s" : ""}`)), state),
+      ...(r.draft
+        ? [h("details", h("summary.small", "Your answer"), h("pre.answer", r.draft.text || "(photos only)")), detail, picks]
+        : [h("p.muted.small", "Not answered: 0 marks.")]));
+    return box;
+  }
+
+  // a few at a time: free models allow only so many requests a minute
+  async function queue(list) {
+    const todo = [...list];
+    await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
+      while (todo.length) await todo.shift().run();
+    }));
+  }
+
+  async function finish() {
+    save.disabled = true;
+    for (const r of answered) {
+      await srs.record({ q: r.q, score: r.score, max: r.max, method: r.method, answer: r.draft.text });
+      await saveDraft(r.q.id, null);
+    }
+    summary({ code, ids: qs.map((q) => q.id), results: answered.map((r) => ({ qid: r.q.id, score: r.score, max: r.max, method: r.method })),
+      started: Date.now(), title: paperLabel(qs[0]), paper });
+  }
+
+  render(
+    h("h1", `Mark ${paperLabel(qs[0])}`),
+    h("p.muted", "The AI marks every answer, then you check its marks against the mark scheme (open a question to see it) and change any you disagree with."),
+    rows.map(row),
+    h("section.card", status, h("div.actions", save)),
+  );
+  refresh();
+  queue(answered);
 }
 
 // ------------------------------------------------------------------ browse & single question
@@ -985,6 +1076,7 @@ const routes = [
   [/^#?\/?$/, home],
   [/^#\/practice\/(\w+)$/, practice],
   [/^#\/session$/, session],
+  [/^#\/markall\/(\w+)$/, markAll],
   [/^#\/browse\/(\w+)$/, browse],
   [/^#\/q\/([\w]+)$/, single],
   [/^#\/progress$/, progress],

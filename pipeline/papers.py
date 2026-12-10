@@ -896,6 +896,40 @@ def fill_marks(questions):
             q["marks"] = max(set(marks), key=marks.count)
 
 
+# The marking rules printed before the answers in every mark scheme: Generic Marking Principles, the
+# subject's own principles (maths, science, social science, English…) and what the annotations mean.
+# Stops at the answer tables and at level descriptor tables (those travel with questions as "grid").
+FRONT_END_RE = re.compile(r"Question Answer|^Level (?:Level )?descriptor|^Levels? (?:Mark|Description)|^Table [AB]\b|^Candidates (?:answer|respond)", re.I)
+SKIP_PAGE_RE = re.compile(r"^PREPARATION FOR MARKING", re.I)
+# the download stamp newer PapaCambridge PDFs carry on every page
+WATERMARK_RE = re.compile(r"(?:PapaCambridge\W+)?\S*papacambridge\.com/?\s.*?Trace ID: \S+\s*", re.I)
+
+
+def front_matter(ms_path):
+    doc = fitz.open(ms_path)
+    pages = []
+    for page in list(doc)[1:12]:
+        # drop the running header: "9709/12 Cambridge … Page 2 of 22"
+        text = WATERMARK_RE.sub("", " ".join(page.get_text().split()))
+        text = re.sub(r"^.*?Page \d+ of \d+\s*", "", text)
+        if FRONT_END_RE.search(text[:200]):
+            break
+        if not SKIP_PAGE_RE.search(text):
+            pages.append(text)
+    return "\n\n".join(pages)
+
+
+def principles(code):
+    """{component: marking rules text} from the latest mark scheme of each component."""
+    order = lambda p: (PAPER_RE.match(p.stem.replace("_ms_", "_qp_")).group(3), "msw".index(p.stem.split("_")[1][0]))
+    out = {}
+    for comp in subject(code).get("components", {}):
+        schemes = sorted((DATA / "raw" / code).glob(f"{code}_*_ms_{comp}?.pdf"), key=order)
+        if schemes and (text := front_matter(schemes[-1])):
+            out[comp] = text
+    return out
+
+
 def pack(code):
     out = DATA / "build" / code
     questions = json.loads((out / "questions.json").read_text())
@@ -909,6 +943,8 @@ def pack(code):
                    for t in meta.get("topics", [])],
         "questions": questions,
     }
+    if rules := principles(code):
+        manifest["principles"] = rules
     if grades := grading(code):
         manifest["grading"] = grades
         print(f"  grading: thresholds for {len(grades['thresholds'])}/{len(sessions_in(code))} sessions, "
