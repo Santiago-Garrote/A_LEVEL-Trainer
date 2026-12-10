@@ -763,13 +763,20 @@ async function markAll(paper) {
   const qs = (await questionsFor(code)).filter((q) => q.paper === paper);
   if (!qs.length) return (location.hash = "#/");
   const saved = await drafts();
-  const rows = qs.map((q) => ({ q, draft: saved[q.id], max: q.marks ?? (q.type === "mcq" ? 1 : 10), score: null, method: "ai" }));
+  // questions already marked (and not answered again since) keep their latest mark
+  const latest = new Map();
+  for (const a of await db.all("attempts")) if (a.subject === code && (latest.get(a.qid)?.ts ?? 0) < a.ts) latest.set(a.qid, a);
+  const rows = qs.map((q) => ({ q, draft: saved[q.id], max: q.marks ?? (q.type === "mcq" ? 1 : 10), score: null, method: "ai",
+    before: !saved[q.id] && latest.get(q.id) }));
   const answered = rows.filter((r) => r.draft);
+  const marked = rows.filter((r) => r.before);
   const status = h("p.muted");
   const save = h("button.btn.primary", { disabled: true, onclick: finish }, "Save marks & see grade");
   const refresh = () => {
     const done = answered.filter((r) => r.score != null).length;
-    status.textContent = `${done} of ${answered.length} answers marked` + (rows.length > answered.length ? ` · ${rows.length - answered.length} not answered (count as 0)` : "");
+    const blank = rows.length - answered.length - marked.length;
+    status.textContent = `${done} of ${answered.length} answers marked` + (marked.length ? ` · ${marked.length} marked before` : "")
+      + (blank ? ` · ${blank} not answered (count as 0)` : "");
     save.disabled = done < answered.length;
   };
 
@@ -805,7 +812,9 @@ async function markAll(paper) {
       h("div.row", h("div", h("a", { href: `#/q/${r.q.id}` }, h("strong", `Q${r.q.number}`)), " ", h("span.muted", `${r.max} mark${r.max > 1 ? "s" : ""}`)), state),
       ...(r.draft
         ? [h("details", h("summary.small", "Your answer"), h("pre.answer", r.draft.text || "(photos only)")), detail, picks]
-        : [h("p.muted.small", "Not answered: 0 marks.")]));
+        : r.before
+          ? [h("p.muted.small", `Marked before: ${r.before.score}/${r.before.max} (${new Date(r.before.ts).toLocaleDateString()}). Open the question to mark it again.`)]
+          : [h("p.muted.small", "Not answered: 0 marks.")]));
     return box;
   }
 
@@ -823,7 +832,9 @@ async function markAll(paper) {
       await srs.record({ q: r.q, score: r.score, max: r.max, method: r.method, answer: r.draft.text });
       await saveDraft(r.q.id, null);
     }
-    summary({ code, ids: qs.map((q) => q.id), results: answered.map((r) => ({ qid: r.q.id, score: r.score, max: r.max, method: r.method })),
+    const results = [...answered.map((r) => ({ qid: r.q.id, score: r.score, max: r.max, method: r.method })),
+      ...marked.map((r) => ({ qid: r.q.id, score: r.before.score, max: r.before.max, method: r.before.method }))];
+    summary({ code, ids: qs.map((q) => q.id), results,
       started: Date.now(), title: paperLabel(qs[0]), paper });
   }
 

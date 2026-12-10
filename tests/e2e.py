@@ -144,7 +144,7 @@ try:
         pg.click("button:has-text('Save') >> nth=0")
         pg.goto("http://localhost:8765/#/practice/9709")
         pg.click("tr:has-text('May/Jun 2025 · Paper 12') a:has-text('Mark whole paper with AI')")
-        pg.wait_for_selector("text=10 of 10 answers marked", timeout=60000)
+        pg.wait_for_selector("text=10 of 10 answers marked · 1 marked before", timeout=60000)  # Q2 was marked in the session above
         system = sent[0]["messages"][0]["content"]
         assert "Mathematics-Specific Marking Principles" in system and "marks are not deducted for errors" in system, system[:300]
         q5 = [b for b in sent if "4cos2x" in json.dumps(b) or "draw something" in json.dumps(b)]
