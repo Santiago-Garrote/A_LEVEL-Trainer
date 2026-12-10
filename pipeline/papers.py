@@ -756,6 +756,36 @@ def tag_topics(code, component, text):
     return [tid for s, tid in scores[:2] if s >= max(2, best * 0.6)] or [scores[0][1]]
 
 
+# Where a photo of handwritten work helps the marker: "drawing" (sketches, graphs, diagrams), "working"
+# (calculations, proofs) or "essay" (long answers usually handwritten). A verb only counts as an instruction:
+# at the start of a sentence, clause or part label, after a question number, or after "to" / "and" / "hence".
+# Long answers with no maths in them (literature, essays) are essays whatever verbs their set texts contain.
+ASK = r"(?:^|[.?!:,\]]\s+|\(\w{1,4}\)\s*|\b\d{1,2}\s+|\bto\s+|\band\s+|\bhence,?\s+)"
+DRAW_RE = re.compile(
+    ASK + r"(?:sketch|draw(?! (?:on|upon|round|comparisons|conclusions|attention|out)\b)|plot|shade|label|construct (?:a|an|the) (?:graph|diagram|table|triangle|line)"
+    r"|complete (?:the )?(?:graph|diagram|table|tree diagram|circuit))\b"
+    r"|\b(?:use|using|with the (?:help|aid) of|include|illustrate (?:with|using)) (?:a |an |appropriate |relevant )?(?:diagrams?|graphs?)\b"
+    r"|\bon (?:fig\.|the grid|the axes|the diagram|the graph)", re.I)
+WORK_RE = re.compile(ASK + r"(?:calculate|show that|prove|solve|find|determine(?! (?:how|whether|why|what|which|the extent)\b)|integrate|differentiate"
+                     r"|work out|deduce|expand|simplify|verify|express)\b", re.I)
+MATH_RE = re.compile(r"[=×÷√∫±≈≤≥%]|\d\s*(?:m|s|kg|N|J|W|V|A|Hz|Ω|cm|mm|km|°|K|mol)\b|\bd[xy]/d[xt]|\b[xyz]\s?[²³+\-]|\bx\b", re.I)
+
+
+def photo_hint(q):
+    if q["type"] != "structured":
+        return None
+    text = " ".join(q["text"].split())
+    marks = q["marks"] or 0
+    maths = MATH_RE.search(text)
+    if marks >= 25 and not maths:
+        return "essay"
+    if DRAW_RE.search(text):
+        return "drawing"
+    if WORK_RE.search(text) and (maths or marks < 15):
+        return "working"
+    return "essay" if marks >= 15 else None
+
+
 def build_paper(code, qp_path, ms_path, img_dir):
     m = PAPER_RE.match(qp_path.stem)
     _, sess, yy, comp, var = m.groups()
@@ -870,6 +900,8 @@ def pack(code):
     out = DATA / "build" / code
     questions = json.loads((out / "questions.json").read_text())
     meta = subject(code)
+    for q in questions:  # null (not missing) tells the app this pack decides where photos are offered
+        q["photo"] = photo_hint(q) or (meta.get("photo") if q["type"] == "structured" else None)
     manifest = {
         "format": 1, "code": code, "name": meta["name"], "built": datetime.now().isoformat(timespec="seconds"),
         "components": meta.get("components", {}),

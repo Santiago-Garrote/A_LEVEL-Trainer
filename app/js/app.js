@@ -557,11 +557,22 @@ function mcq(q, area, onDone) {
   }
 }
 
+/** Photo prompts by the pack's hint (see photo_hint in papers.py). */
+const PHOTO = {
+  working: { button: "Add photo of your working", tip: "Work it out on paper and add a photo, or type your answer." },
+  drawing: { button: "Add photo of your sketch", tip: "This question asks for a sketch, graph or diagram: draw it on paper and add a photo." },
+  essay: { button: "Add photos of your essay", tip: "Write it by hand and add photos of the pages, or type it." },
+};
+
 async function structured(q, area, onDone) {
   const useAI = await ai.enabled();
+  // packs built before photo hints have no "photo" key: offer photos everywhere, as before
+  const kind = "photo" in q ? q.photo : "working";
+  const prompt = kind && PHOTO[kind];
   const photos = [];
   const thumbs = h("div.thumbs");
-  const text = h("textarea", { rows: 5, placeholder: "Type your answer (optional): label parts like (a)(i)…" });
+  const text = h("textarea", { rows: kind === "essay" ? 10 : 5, placeholder: "Type your answer (optional): label parts like (a)(i)…" });
+  const addPhoto = prompt && h("button.btn", { onclick: () => photoInput.click() }, prompt.button);
   const photoInput = h("input", {
     type: "file", accept: "image/*", capture: "environment", multiple: true, hidden: true,
     onchange: async (e) => {
@@ -570,10 +581,12 @@ async function structured(q, area, onDone) {
         photos.push(small);
         thumbs.append(h("img", { src: URL.createObjectURL(small), alt: "your working" }));
       }
+      if (photos.length) addPhoto.textContent = "Add another photo";
     },
   });
+  if (prompt) area.append(h("p.muted.small", prompt.tip, useAI ? "" : " Without AI marking, the photo stays next to the mark scheme while you mark yourself."));
   const controls = h("div.actions",
-    useAI && h("button.btn", { onclick: () => photoInput.click() }, "Add photo of working"), photoInput,
+    addPhoto, photoInput,
     useAI && h("button.btn.primary", { onclick: markAI }, "Mark with AI"),
     h(`button.btn${useAI ? "" : ".primary"}`, { onclick: () => selfMark() }, useAI ? "Self-mark" : "Show mark scheme"));
   area.append(text, thumbs, controls);

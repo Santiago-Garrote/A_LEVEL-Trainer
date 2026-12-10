@@ -32,6 +32,7 @@
   },
   "9709": {
     "name": "Mathematics",
+    "photo": "working",
     "components": {"1": "Paper 1 · Pure 1", "3": "Paper 3 · Pure 3", "4": "Paper 4 · Mechanics", "5": "Paper 5 · Probability & Statistics 1", "6": "Paper 6 · Probability & Statistics 2"},
     "topics": [
       {"id": "p1-quadratics", "name": "Quadratics", "components": [1], "keywords": ["quadratic", "discriminant", "completing the square", "real roots", "x2 +", "the form a(x"]},

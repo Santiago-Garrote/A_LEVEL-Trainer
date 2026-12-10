@@ -73,6 +73,8 @@ try:
         pg.goto("http://localhost:8765/#/practice/9709")
         pg.click("text=Start paper")
         pg.wait_for_selector("textarea")
+        # Maths questions offer a photo of the working, with or without AI marking
+        print("photo prompt:", pg.inner_text("button:has-text('Add photo')"))
         pg.fill("textarea", "x = 2")
         pg.click("text=Show mark scheme")
         pg.wait_for_selector(".scores")
